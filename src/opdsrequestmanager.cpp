@@ -1,9 +1,18 @@
 #include "opdsrequestmanager.h"
-#include "kiwixapp.h"
 #include "useragent.h"
+
+#include <QNetworkDiskCache>
+#include <QStandardPaths>
+#include <cstdlib>
 
 OpdsRequestManager::OpdsRequestManager()
 {
+    const auto cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+    if (!cacheRoot.isEmpty()) {
+        auto* cache = new QNetworkDiskCache(&m_networkManager);
+        cache->setCacheDirectory(cacheRoot + "/kiwix-desktop/opds");
+        m_networkManager.setCache(cache);
+    }
 }
 
 QString OpdsRequestManager::getCatalogHost()
@@ -44,13 +53,14 @@ void OpdsRequestManager::doUpdate(const QString& currentLanguage, const QString&
         query.addQueryItem("category", categoryFilter);
     }
 
-    auto mp_reply = opdsResponseFromPath("/catalog/v3/entries", query);
+    auto mp_reply = opdsResponseFromPath("/catalog/v3/entries", query, /*cacheResponse=*/false);
     connect(mp_reply, &QNetworkReply::finished, this, [=]() {
         receiveContent(mp_reply);
     });
 }
 
-QNetworkReply* OpdsRequestManager::opdsResponseFromPath(const QString &path, const QUrlQuery &query)
+QNetworkReply* OpdsRequestManager::opdsResponseFromPath(const QString& path, const QUrlQuery& query,
+                                                        bool cacheResponse)
 {
     QUrl url;
     const int port = getCatalogPort();
@@ -63,22 +73,42 @@ QNetworkReply* OpdsRequestManager::opdsResponseFromPath(const QString &path, con
     QNetworkRequest request(url);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, kiwixUserAgent());
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, cacheResponse);
     return m_networkManager.get(request);
 }
 
 void OpdsRequestManager::getLanguagesFromOpds()
 {
-    auto mp_reply = opdsResponseFromPath("/catalog/v3/languages");
-    connect(mp_reply, &QNetworkReply::finished, this, [=]() {
-        receiveLanguages(mp_reply);
-    });
+    getMetadata(m_languages, "/catalog/v3/languages", &OpdsRequestManager::languagesReceived);
 }
 
 void OpdsRequestManager::getCategoriesFromOpds()
 {
-    auto mp_reply = opdsResponseFromPath("/catalog/v3/categories");
-    connect(mp_reply, &QNetworkReply::finished, this, [=]() {
-        receiveCategories(mp_reply);
+    getMetadata(m_categories, "/catalog/v3/categories", &OpdsRequestManager::categoriesReceived);
+}
+
+void OpdsRequestManager::getMetadata(MetadataFeed& feed, const QString& path, MetadataSignal received)
+{
+    if (!feed.content.isNull()) {
+        emit (this->*received)(feed.content);
+        return;
+    }
+    if (feed.pending) {
+        return;
+    }
+
+    feed.pending = true;
+    auto* reply = opdsResponseFromPath(path, QUrlQuery(), /*cacheResponse=*/true);
+    connect(reply, &QNetworkReply::finished, this, [this, &feed, received, reply]() {
+        feed.pending = false;
+        const auto content = reply->error() == QNetworkReply::NoError
+            ? reply->readAll()
+            : QByteArray();
+        reply->deleteLater();
+        if (!content.isEmpty()) {
+            feed.content = QString::fromUtf8(content);
+            emit (this->*received)(feed.content);
+        }
     });
 }
 
@@ -91,16 +121,6 @@ QString replyContent(QNetworkReply *mp_reply)
     mp_reply->deleteLater();
     mp_reply = nullptr;
     return content;
-}
-
-void OpdsRequestManager::receiveLanguages(QNetworkReply *mp_reply)
-{
-    emit(languagesReceived(replyContent(mp_reply)));
-}
-
-void OpdsRequestManager::receiveCategories(QNetworkReply *mp_reply)
-{
-    emit(categoriesReceived(replyContent(mp_reply)));
 }
 
 void OpdsRequestManager::receiveContent(QNetworkReply *mp_reply)
