@@ -3,8 +3,6 @@
 
 #include <QObject>
 #include <QtNetwork>
-#include <kiwix/library.h>
-#include <kiwix/manager.h>
 
 class OpdsRequestManager : public QObject
 {
@@ -20,8 +18,20 @@ public:
     void getCategoriesFromOpds();
 
 private:
+    struct MetadataFeed
+    {
+        QString content;
+        bool pending = false;
+    };
+
+    using MetadataSignal = void (OpdsRequestManager::*)(const QString&);
+    void getMetadata(MetadataFeed& feed, const QString& path, MetadataSignal received);
+    QNetworkReply* opdsResponseFromPath(const QString& path, const QUrlQuery& query,
+                                        bool cacheResponse);
+
+    MetadataFeed m_languages;
+    MetadataFeed m_categories;
     QNetworkAccessManager m_networkManager;
-    QNetworkReply* opdsResponseFromPath(const QString &path, const QUrlQuery &query = QUrlQuery());
 
 signals:
     void requestReceived(const QString&);
@@ -30,8 +40,6 @@ signals:
 
 public slots:
     void receiveContent(QNetworkReply*);
-    void receiveLanguages(QNetworkReply*);
-    void receiveCategories(QNetworkReply*);
 
 public:
     static QString getCatalogHost();

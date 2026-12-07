@@ -93,8 +93,11 @@ ContentManager::ContentManager(Library* library)
     connect(this, &ContentManager::filterParamsChanged, this, &ContentManager::updateLibrary);
     connect(this, &ContentManager::booksChanged, this, [=]() {
         updateModel();
-        setCategories();
-        setLanguages();
+        // The online facets describe the whole catalog, not these results.
+        if (m_local) {
+            setCategories();
+            setLanguages();
+        }
     });
     connect(&m_remoteLibraryManager, &OpdsRequestManager::requestReceived, this, &ContentManager::updateRemoteLibrary);
     connect(mp_view->getView(), SIGNAL(customContextMenuRequested(const QPoint &)), this, SLOT(onCustomContextMenu(const QPoint &)));
@@ -769,6 +772,9 @@ void ContentManager::updateRemoteLibrary(const QString& content) {
 }
 
 void ContentManager::updateLanguages(const QString& content) {
+    if (m_local) {
+        return;
+    }
     auto languages = kiwix::readLanguagesFromFeed(content.toStdString());
     LanguageList tempLanguages;
     for (auto language : languages) {
@@ -780,7 +786,10 @@ void ContentManager::updateLanguages(const QString& content) {
     emit(languagesLoaded(m_languages));
 }
 
-void ContentManager::updateCategories(const QString& content) {;
+void ContentManager::updateCategories(const QString& content) {
+    if (m_local) {
+        return;
+    }
     auto categories = kiwix::readCategoriesFromFeed(content.toStdString());
     QStringList tempCategories;
     for (auto catg : categories) {
